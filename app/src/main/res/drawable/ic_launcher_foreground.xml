@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Una foto in primo piano con un secondo scatto che sbuca dietro, inclinato:
+  dice "tante foto" senza affollare l'icona. I vertici restano dentro al
+  cerchio sicuro dell'icona adattiva (raggio 33 dal centro).
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- scatto dietro, inclinato -->
+    <group
+        android:pivotX="54"
+        android:pivotY="55"
+        android:rotation="11"
+        android:scaleX="0.97"
+        android:scaleY="0.97">
+        <path
+            android:pathData="M37,34 H71 A7,7 0 0 1 78,41 V69 A7,7 0 0 1 71,76 H37 A7,7 0 0 1 30,69 V41 A7,7 0 0 1 37,34 Z"
+            android:fillColor="#FFFFFF"
+            android:fillAlpha="0.5" />
+    </group>
+
+    <!-- scatto in primo piano -->
+    <path
+        android:pathData="M37,34 H71 A7,7 0 0 1 78,41 V69 A7,7 0 0 1 71,76 H37 A7,7 0 0 1 30,69 V41 A7,7 0 0 1 37,34 Z"
+        android:fillColor="#FFFFFF" />
+
+    <group>
+        <clip-path android:pathData="M37,34 H71 A7,7 0 0 1 78,41 V69 A7,7 0 0 1 71,76 H37 A7,7 0 0 1 30,69 V41 A7,7 0 0 1 37,34 Z" />
+        <!-- sole -->
+        <path
+            android:pathData="M66,46 m-5,0 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0"
+            android:fillColor="#FFB526" />
+        <!-- cresta lontana -->
+        <path
+            android:pathData="M30,76 V62 L44,48 L57,62 L65,55 L78,66 V76 Z"
+            android:fillColor="#FF7684E8" />
+        <!-- cresta vicina -->
+        <path
+            android:pathData="M30,76 V70 L41,58 L51,70 L59,62 L78,76 Z"
+            android:fillColor="#FF2B3794" />
+    </group>
+</vector>
