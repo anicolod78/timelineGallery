@@ -12,6 +12,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
@@ -54,6 +56,9 @@ fun SettingsScreen(
     onToggleRoot: (Long, Boolean) -> Unit,
     onRescan: () -> Unit,
     onOpenTrash: () -> Unit,
+    onOpenImport: () -> Unit,
+    onForgetImports: () -> Unit,
+    importedCount: Int,
     onRequestAllFiles: () -> Unit,
     onPrefsChanged: () -> Unit,
     modifier: Modifier = Modifier
@@ -215,6 +220,37 @@ fun SettingsScreen(
                         )
                     }
                 }
+            }
+        }
+
+        item { SectionTitle("WhatsApp") }
+        item {
+            ListItem(
+                headlineContent = { Text("Importa le foto nella galleria") },
+                supportingContent = {
+                    Text(
+                        "Copia in DCIM le foto ricevute, lasciando fuori meme e cartoline " +
+                            "di buongiorno. Niente doppioni: quelle gia' copiate non tornano."
+                    )
+                },
+                leadingContent = { Icon(Icons.Default.PhotoLibrary, contentDescription = null) },
+                modifier = Modifier.clickable { onOpenImport() }
+            )
+        }
+        if (importedCount > 0) {
+            item {
+                ListItem(
+                    headlineContent = { Text("Dimentica le copie fatte") },
+                    supportingContent = {
+                        Text(
+                            Plurals.fileAgg(importedCount, "copiato", "copiati") +
+                                " finora. Azzerando, verranno riproposti tutti: serve se hai " +
+                                "svuotato la cartella di destinazione."
+                        )
+                    },
+                    leadingContent = { Icon(Icons.Default.Restore, contentDescription = null) },
+                    modifier = Modifier.clickable { onForgetImports() }
+                )
             }
         }
 

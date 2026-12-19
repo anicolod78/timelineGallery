@@ -31,7 +31,9 @@ sealed class Destination {
 data class OpResult(
     val done: Int = 0,
     val failed: Int = 0,
-    val error: String? = null
+    val error: String? = null,
+    /** uri di partenza dei file trattati davvero: serve a chi deve ricordarsene */
+    val doneUris: List<String> = emptyList()
 ) {
     val ok: Boolean get() = failed == 0 && error == null
 }
@@ -75,6 +77,7 @@ class FileOps(private val context: Context, private val db: GalleryDb) {
         var failed = 0
         var error: String? = null
         var processed = 0
+        val okUris = ArrayList<String>()
         for ((relPath, group) in byFolder) {
             val target = try {
                 ensureSubFolders(dest, relPath.split('/').filter { it.isNotBlank() })
@@ -85,11 +88,12 @@ class FileOps(private val context: Context, private val db: GalleryDb) {
             val r = transfer(group, target, deleteSource = !copyInstead)
             done += r.done
             failed += r.failed
+            okUris += r.doneUris
             if (r.error != null) error = r.error
             processed += group.size
             onProgress(processed, items.size)
         }
-        OpResult(done, failed, error)
+        OpResult(done, failed, error, okUris)
     }
 
     suspend fun delete(items: List<MediaItem>): OpResult = withContext(Dispatchers.IO) {
@@ -368,12 +372,14 @@ class FileOps(private val context: Context, private val db: GalleryDb) {
         val newRows = ArrayList<ScannedFile>()
         val removed = ArrayList<String>()
         val scanPaths = ArrayList<String>()
+        val okUris = ArrayList<String>()
 
         for (item in items) {
             try {
                 val moved = transferOne(item, dest, deleteSource)
                 if (moved == null) { failed++; continue }
                 done++
+                okUris += item.uri.toString()
                 newRows += moved
                 if (deleteSource) removed += item.uri.toString()
                 item.path?.let { scanPaths += it }
@@ -386,7 +392,7 @@ class FileOps(private val context: Context, private val db: GalleryDb) {
         if (removed.isNotEmpty()) db.deleteByUris(removed)
         if (newRows.isNotEmpty()) db.insertOrReplace(newRows)
         notifyMediaStore(scanPaths)
-        return OpResult(done, failed, error)
+        return OpResult(done, failed, error, okUris)
     }
 
     private fun transferOne(item: MediaItem, dest: Destination, deleteSource: Boolean): ScannedFile? {

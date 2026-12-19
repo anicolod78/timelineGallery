@@ -46,7 +46,7 @@ class GalleryDb private constructor(context: Context) :
 
     companion object {
         private const val DB_NAME = "gallery-index.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 4
 
         @Volatile private var instance: GalleryDb? = null
 
@@ -57,8 +57,11 @@ class GalleryDb private constructor(context: Context) :
     }
 
     override fun onOpen(db: SQLiteDatabase) {
-        // rete di sicurezza: qualunque sia la versione di partenza, la tabella c'e'
-        if (!db.isReadOnly) createTrashTable(db)
+        // rete di sicurezza: qualunque sia la versione di partenza, le tabelle ci sono
+        if (!db.isReadOnly) {
+            createTrashTable(db)
+            createImportTable(db)
+        }
     }
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -109,6 +112,7 @@ class GalleryDb private constructor(context: Context) :
         db.execSQL("CREATE INDEX idx_media_bucket ON media(bucket_key)")
         db.execSQL("CREATE INDEX idx_media_root ON media(root_id)")
         createTrashTable(db)
+        createImportTable(db)
     }
 
     private fun createTrashTable(db: SQLiteDatabase) {
@@ -143,10 +147,45 @@ class GalleryDb private constructor(context: Context) :
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_trash_deleted ON trash(deleted_at DESC)")
     }
 
+    /**
+     * Memoria delle immagini WhatsApp gia' esaminate e gia' copiate.
+     * Serve a tre cose: non rianalizzare ogni volta, ricordare le scelte fatte a mano,
+     * e soprattutto non ricopiare quello che e' gia' stato copiato.
+     */
+    private fun createImportTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS wa_import(
+                uri TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                size INTEGER NOT NULL,
+                modified INTEGER NOT NULL,
+                content_hash TEXT,
+                phash INTEGER NOT NULL DEFAULT 0,
+                score INTEGER NOT NULL DEFAULT 0,
+                reason TEXT,
+                suggested INTEGER NOT NULL DEFAULT 1,
+                choice INTEGER NOT NULL DEFAULT -1,
+                imported_at INTEGER NOT NULL DEFAULT 0,
+                dest TEXT,
+                thumb TEXT
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_wa_hash ON wa_import(content_hash)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_wa_imported ON wa_import(imported_at)")
+    }
+
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         // il cestino e' stato aggiunto nella versione 2: le cartelle configurate
         // e l'indice gia' costruito non vanno persi
         if (oldVersion < 2) createTrashTable(db)
+        // versione 3: memoria delle importazioni da WhatsApp
+        if (oldVersion < 3) createImportTable(db)
+        // versione 4: miniatura salvata per riconoscere i quasi-doppioni
+        if (oldVersion < 4) {
+            try { db.execSQL("ALTER TABLE wa_import ADD COLUMN thumb TEXT") } catch (e: Exception) { }
+        }
     }
 
     // ---------------------------------------------------------------- roots
@@ -551,5 +590,125 @@ class GalleryDb private constructor(context: Context) :
             put("name", newName)
         }
         writableDatabase.update("media", cv, "uri=?", arrayOf(oldUri))
+    }
+
+    // ------------------------------------------- importazione da WhatsApp
+
+    /** Una riga della memoria di importazione. choice: -1 non scelto, 0 scarta, 1 copia. */
+    data class ImportRow(
+        val uri: String,
+        val name: String,
+        val size: Long,
+        val modified: Long,
+        val contentHash: String?,
+        val phash: Long,
+        val score: Int,
+        val reason: String?,
+        val suggested: Boolean,
+        val choice: Int = -1,
+        val importedAt: Long = 0L,
+        val dest: String? = null,
+        /** miniatura in scala di grigi, esadecimale */
+        val thumb: String? = null
+    ) {
+        val alreadyImported: Boolean get() = importedAt > 0L
+    }
+
+    private fun readImportRow(c: android.database.Cursor) = ImportRow(
+        uri = c.getString(0),
+        name = c.getString(1),
+        size = c.getLong(2),
+        modified = c.getLong(3),
+        contentHash = c.getString(4),
+        phash = c.getLong(5),
+        score = c.getInt(6),
+        reason = c.getString(7),
+        suggested = c.getInt(8) == 1,
+        choice = c.getInt(9),
+        importedAt = c.getLong(10),
+        dest = c.getString(11),
+        thumb = c.getString(12)
+    )
+
+    private val importColumns = arrayOf(
+        "uri", "name", "size", "modified", "content_hash", "phash",
+        "score", "reason", "suggested", "choice", "imported_at", "dest", "thumb"
+    )
+
+    /** Tutto quello che si sa gia', indicizzato per uri. */
+    fun importRows(): HashMap<String, ImportRow> {
+        val out = HashMap<String, ImportRow>()
+        readableDatabase.query("wa_import", importColumns, null, null, null, null, null)
+            .use { c -> while (c.moveToNext()) { val r = readImportRow(c); out[r.uri] = r } }
+        return out
+    }
+
+    /** Impronte di quello che e' gia' stato copiato: serve a non rifarlo. */
+    fun importedFingerprints(): List<ImportRow> {
+        val out = ArrayList<ImportRow>()
+        readableDatabase.query(
+            "wa_import", importColumns, "imported_at>0", null, null, null, null
+        ).use { c -> while (c.moveToNext()) out += readImportRow(c) }
+        return out
+    }
+
+    fun upsertImports(rows: List<ImportRow>) {
+        if (rows.isEmpty()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for (r in rows) {
+                val cv = ContentValues().apply {
+                    put("uri", r.uri)
+                    put("name", r.name)
+                    put("size", r.size)
+                    put("modified", r.modified)
+                    put("content_hash", r.contentHash)
+                    put("phash", r.phash)
+                    put("score", r.score)
+                    put("reason", r.reason)
+                    put("suggested", if (r.suggested) 1 else 0)
+                    put("choice", r.choice)
+                    put("imported_at", r.importedAt)
+                    put("dest", r.dest)
+                    put("thumb", r.thumb)
+                }
+                db.insertWithOnConflict("wa_import", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun setImportChoice(uri: String, choice: Int) {
+        val cv = ContentValues().apply { put("choice", choice) }
+        writableDatabase.update("wa_import", cv, "uri=?", arrayOf(uri))
+    }
+
+    /** Segna come copiate: da qui in poi non verranno piu' proposte. */
+    fun markImported(uris: Collection<String>, dest: String, at: Long) {
+        if (uris.isEmpty()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val cv = ContentValues().apply {
+                put("imported_at", at)
+                put("dest", dest)
+            }
+            for (u in uris) db.update("wa_import", cv, "uri=?", arrayOf(u))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun importedCount(): Int =
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM wa_import WHERE imported_at>0", null)
+            .use { if (it.moveToFirst()) it.getInt(0) else 0 }
+
+    /** Dimentica le copie fatte: la prossima volta vengono riproposte tutte. */
+    fun forgetImports() {
+        writableDatabase.delete("wa_import", null, null)
     }
 }

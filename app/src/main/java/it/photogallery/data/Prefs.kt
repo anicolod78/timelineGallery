@@ -2,6 +2,7 @@ package it.photogallery.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import it.photogallery.data.whatsapp.ImportStrictness
 import it.photogallery.model.GroupMode
 
 class Prefs private constructor(context: Context) {
@@ -67,4 +68,27 @@ class Prefs private constructor(context: Context) {
     var scanOnStart: Boolean
         get() = sp.getBoolean("scan_on_start", true)
         set(v) = sp.edit().putBoolean("scan_on_start", v).apply()
+
+    // ------------------------------------------- importazione da WhatsApp
+
+    /** Quanto severo e' il filtro su meme e cartoline di auguri. */
+    var importStrictness: ImportStrictness
+        get() = runCatching {
+            ImportStrictness.valueOf(sp.getString("wa_strictness", ImportStrictness.NORMALE.name)!!)
+        }.getOrDefault(ImportStrictness.NORMALE)
+        set(v) = sp.edit().putString("wa_strictness", v.name).apply()
+
+    var importIncludeVideo: Boolean
+        get() = sp.getBoolean("wa_video", false)
+        set(v) = sp.edit().putBoolean("wa_video", v).apply()
+
+    /** Se attivo, le foto importate finiscono in sottocartelle per anno e mese. */
+    var importOrganize: Boolean
+        get() = sp.getBoolean("wa_organize", true)
+        set(v) = sp.edit().putBoolean("wa_organize", v).apply()
+
+    /** Destinazione scelta, serializzata: "dir:percorso" oppure "saf:tree|docId|etichetta". */
+    var importDest: String?
+        get() = sp.getString("wa_dest", null)
+        set(v) = sp.edit().putString("wa_dest", v).apply()
 }

@@ -6,6 +6,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import it.photogallery.data.Destination
 import it.photogallery.data.GalleryRepository
+import it.photogallery.data.whatsapp.ImportCandidate
+import it.photogallery.data.whatsapp.ImportProgress
+import it.photogallery.data.whatsapp.ImportState
+import it.photogallery.data.whatsapp.ImportStrictness
 import it.photogallery.model.Bucket
 import it.photogallery.model.GroupMode
 import it.photogallery.model.MediaFilter
@@ -23,7 +27,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class Screen { TIMELINE, FOLDERS, SETTINGS, TRASH }
+enum class Screen { TIMELINE, FOLDERS, SETTINGS, TRASH, IMPORT_WA }
+
+/** Cosa mostrare nella schermata di importazione. */
+enum class ImportShow(val label: String) {
+    DA_COPIARE("Da copiare"),
+    SCARTATE("Scartate"),
+    DOPPIE("Gia' presenti"),
+    TUTTE("Tutte")
+}
 
 data class UiState(
     val loading: Boolean = true,
@@ -44,12 +56,37 @@ data class UiState(
     val searchOpen: Boolean = false,
     val trash: List<TrashEntry> = emptyList(),
     val trashSelection: Set<Long> = emptySet(),
-    val useTrash: Boolean = true
+    val useTrash: Boolean = true,
+    val importCandidates: List<ImportCandidate> = emptyList(),
+    val importProgress: ImportProgress = ImportProgress(),
+    val importStrictness: ImportStrictness = ImportStrictness.NORMALE,
+    val importIncludeVideo: Boolean = false,
+    val importOrganize: Boolean = true,
+    val importDest: Destination? = null,
+    val importShow: ImportShow = ImportShow.DA_COPIARE,
+    val importedTotal: Int = 0
 ) {
     val selectionMode: Boolean get() = selection.isNotEmpty()
     val needsSetup: Boolean get() = roots.isEmpty()
     val selectedItems: List<MediaItem> get() = items.filter { it.id in selection }
     val selectedTrash: List<TrashEntry> get() = trash.filter { it.id in trashSelection }
+
+    val importToCopy: List<MediaItem> get() = importCandidates.filter { it.selected }.map { it.item }
+    val importDiscarded: Int get() = importCandidates.count { it.state == ImportState.SCARTATA }
+    val importDuplicates: Int
+        get() = importCandidates.count {
+            it.state == ImportState.DOPPIONE || it.state == ImportState.GIA_COPIATA
+        }
+
+    val importVisible: List<ImportCandidate>
+        get() = when (importShow) {
+            ImportShow.TUTTE -> importCandidates
+            ImportShow.DA_COPIARE -> importCandidates.filter { it.state == ImportState.DA_COPIARE }
+            ImportShow.SCARTATE -> importCandidates.filter { it.state == ImportState.SCARTATA }
+            ImportShow.DOPPIE -> importCandidates.filter {
+                it.state == ImportState.DOPPIONE || it.state == ImportState.GIA_COPIATA
+            }
+        }
 }
 
 class GalleryViewModel(app: Application) : AndroidViewModel(app) {
@@ -62,7 +99,10 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
             groupMode = prefs.groupMode,
             columns = prefs.columns,
             showHidden = prefs.showHidden,
-            useTrash = prefs.useTrash
+            useTrash = prefs.useTrash,
+            importStrictness = prefs.importStrictness,
+            importIncludeVideo = prefs.importIncludeVideo,
+            importOrganize = prefs.importOrganize
         )
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -104,6 +144,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
                 buckets = buckets,
                 trash = trash,
                 loading = false,
+                importedTotal = repo.importer.importedCount(),
                 selection = it.selection.intersect(items.map { m -> m.id }.toSet()),
                 trashSelection = it.trashSelection.intersect(trash.map { t -> t.id }.toSet())
             )
@@ -375,5 +416,151 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(busy = null, message = msg, selection = emptySet(), trashSelection = emptySet()) }
             reload()
         }
+    }
+
+    // ------------------------------------------- importazione da WhatsApp
+
+    private var importJob: Job? = null
+
+    fun openImport() {
+        _state.update {
+            it.copy(
+                screen = Screen.IMPORT_WA,
+                importDest = it.importDest ?: repo.importDestination()
+            )
+        }
+        analyzeImport()
+    }
+
+    /** Riesamina le immagini di WhatsApp. Le misure gia' fatte vengono riusate. */
+    fun analyzeImport() {
+        if (importJob?.isActive == true) return
+        importJob = viewModelScope.launch {
+            _state.update { it.copy(importProgress = ImportProgress(running = true)) }
+            val st = _state.value
+            val result = try {
+                val all = repo.allIncludingHidden()
+                repo.importer.analyze(
+                    all = all,
+                    strictness = st.importStrictness,
+                    includeVideo = st.importIncludeVideo
+                ) { done, total ->
+                    _state.update {
+                        it.copy(importProgress = ImportProgress(true, done, total))
+                    }
+                }
+            } catch (t: Throwable) {
+                _state.update {
+                    it.copy(
+                        importProgress = ImportProgress(),
+                        message = "Analisi non riuscita: ${t.message}"
+                    )
+                }
+                return@launch
+            }
+            _state.update {
+                it.copy(
+                    importCandidates = result,
+                    importProgress = ImportProgress(),
+                    importedTotal = repo.importer.importedCount()
+                )
+            }
+        }
+    }
+
+    fun setImportStrictness(s: ImportStrictness) {
+        prefs.importStrictness = s
+        _state.update { it.copy(importStrictness = s) }
+        analyzeImport()
+    }
+
+    fun setImportIncludeVideo(v: Boolean) {
+        prefs.importIncludeVideo = v
+        _state.update { it.copy(importIncludeVideo = v) }
+        analyzeImport()
+    }
+
+    fun setImportOrganize(v: Boolean) {
+        prefs.importOrganize = v
+        _state.update { it.copy(importOrganize = v) }
+    }
+
+    fun setImportShow(show: ImportShow) = _state.update { it.copy(importShow = show) }
+
+    /** Cambia a mano la decisione presa dal filtro, e se la ricorda. */
+    fun toggleImportCandidate(candidate: ImportCandidate) {
+        if (candidate.locked) {
+            _state.update {
+                it.copy(message = "E' gia' nella galleria: non serve copiarla di nuovo")
+            }
+            return
+        }
+        val copy = candidate.state != ImportState.DA_COPIARE
+        repo.importer.remember(candidate.item, copy)
+        _state.update { st ->
+            st.copy(
+                importCandidates = st.importCandidates.map { c ->
+                    if (c.item.id != candidate.item.id) c
+                    else c.copy(
+                        state = if (copy) ImportState.DA_COPIARE else ImportState.SCARTATA,
+                        reason = if (copy) "scelta tua" else "scartata da te",
+                        manual = true
+                    )
+                }
+            )
+        }
+    }
+
+    fun setImportDest(dest: Destination) {
+        repo.saveImportDestination(dest)
+        _state.update { it.copy(importDest = dest) }
+    }
+
+    fun importDestFromTree(uri: Uri) {
+        val dest = destinationFromTree(uri) ?: return
+        setImportDest(dest)
+    }
+
+    /** Copia nella galleria le immagini selezionate. */
+    fun runImport() {
+        val st = _state.value
+        val items = st.importToCopy
+        val dest = st.importDest
+        if (items.isEmpty()) {
+            _state.update { it.copy(message = "Niente di nuovo da copiare") }
+            return
+        }
+        if (dest == null) {
+            _state.update { it.copy(message = "Scegli prima dove copiarle") }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(busy = "Copia di ${Plurals.file(items.size)}...") }
+            val r = try {
+                repo.importer.copyToGallery(
+                    items = items,
+                    dest = dest,
+                    organizeByDate = st.importOrganize,
+                    pattern = prefs.organizePattern
+                ) { done, total ->
+                    _state.update { it.copy(busy = "Copia in corso: $done di $total") }
+                }
+            } catch (t: Throwable) {
+                _state.update { it.copy(busy = null, message = "Errore: ${t.message}") }
+                return@launch
+            }
+            val msg = Plurals.fileAgg(r.done, "copiato", "copiati") + " in ${dest.label}" +
+                if (r.failed > 0) " (${r.failed} non riusciti)" else ""
+            _state.update { it.copy(busy = null, message = msg) }
+            reload()
+            analyzeImport()
+        }
+    }
+
+    /** Dimentica le copie gia' fatte: tutto torna in proposta. */
+    fun forgetImportHistory() {
+        repo.importer.forgetHistory()
+        _state.update { it.copy(message = "Memoria delle copie azzerata") }
+        analyzeImport()
     }
 }

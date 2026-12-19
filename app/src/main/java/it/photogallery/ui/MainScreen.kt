@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
@@ -46,6 +47,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.Surface
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -72,6 +74,7 @@ import it.photogallery.ui.common.EmptyState
 import it.photogallery.ui.common.TextInputDialog
 import it.photogallery.ui.common.TransferMode
 import it.photogallery.ui.folders.FoldersScreen
+import it.photogallery.ui.importwa.ImportWhatsAppScreen
 import it.photogallery.ui.settings.SettingsScreen
 import it.photogallery.ui.timeline.TimelineScreen
 import it.photogallery.ui.trash.TrashScreen
@@ -113,6 +116,10 @@ fun MainScreen(vm: GalleryViewModel) {
         pending = null
     }
 
+    val importDestLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri: Uri? -> uri?.let { vm.importDestFromTree(it) } }
+
     val allFilesLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { vm.refresh(startScan = true) }
@@ -126,7 +133,8 @@ fun MainScreen(vm: GalleryViewModel) {
 
     BackHandler(
         enabled = state.viewerIndex != null || state.selectionMode ||
-            state.screen == Screen.TRASH || state.filter.bucketKey != null
+            state.screen == Screen.TRASH || state.screen == Screen.IMPORT_WA ||
+            state.filter.bucketKey != null
     ) {
         when {
             state.viewerIndex != null -> vm.closeViewer()
@@ -135,6 +143,7 @@ fun MainScreen(vm: GalleryViewModel) {
                 if (state.trashSelection.isNotEmpty()) vm.clearTrashSelection()
                 else vm.setScreen(Screen.SETTINGS)
             }
+            state.screen == Screen.IMPORT_WA -> vm.setScreen(Screen.SETTINGS)
             else -> vm.openBucket(null)
         }
     }
@@ -184,6 +193,30 @@ fun MainScreen(vm: GalleryViewModel) {
                             IconButton(onClick = { confirmTrashDelete = state.trash }) {
                                 Icon(Icons.Default.DeleteSweep, contentDescription = "Svuota il cestino")
                             }
+                        }
+                    }
+                )
+            } else if (state.screen == Screen.IMPORT_WA) {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text("Importa da WhatsApp")
+                            Text(
+                                if (state.importProgress.running) "analisi in corso..."
+                                else "${Plurals.elementi(state.importToCopy.size)} da copiare",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = { vm.setScreen(Screen.SETTINGS) }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Indietro")
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = { vm.analyzeImport() }) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Riesamina")
                         }
                     }
                 )
@@ -271,6 +304,10 @@ fun MainScreen(vm: GalleryViewModel) {
                                 }
                             }
                             DropdownMenuItem(
+                                text = { Text("Importa da WhatsApp") },
+                                onClick = { overflow = false; vm.openImport() }
+                            )
+                            DropdownMenuItem(
                                 text = { Text("Riscansiona ora") },
                                 onClick = { overflow = false; vm.rescan() }
                             )
@@ -280,7 +317,24 @@ fun MainScreen(vm: GalleryViewModel) {
             }
         },
         bottomBar = {
-            if (state.screen == Screen.TRASH) {
+            if (state.screen == Screen.IMPORT_WA) {
+                Surface(tonalElevation = 3.dp) {
+                    Button(
+                        onClick = { vm.runImport() },
+                        enabled = state.importToCopy.isNotEmpty() && state.busy == null &&
+                            !state.importProgress.running,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = null)
+                        Text(
+                            "  Copia ${Plurals.elementi(state.importToCopy.size)}",
+                            maxLines = 1
+                        )
+                    }
+                }
+            } else if (state.screen == Screen.TRASH) {
                 if (state.trashSelection.isNotEmpty()) {
                     NavigationBar {
                         NavigationBarItem(
@@ -394,6 +448,29 @@ fun MainScreen(vm: GalleryViewModel) {
                     }
                 }
 
+                Screen.IMPORT_WA -> ImportWhatsAppScreen(
+                    visible = state.importVisible,
+                    show = state.importShow,
+                    progress = state.importProgress,
+                    strictness = state.importStrictness,
+                    includeVideo = state.importIncludeVideo,
+                    organize = state.importOrganize,
+                    dest = state.importDest,
+                    columns = state.columns,
+                    toCopy = state.importToCopy.size,
+                    discarded = state.importDiscarded,
+                    duplicates = state.importDuplicates,
+                    alreadyImported = state.importedTotal,
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                    onShowChange = { vm.setImportShow(it) },
+                    onStrictness = { vm.setImportStrictness(it) },
+                    onIncludeVideo = { vm.setImportIncludeVideo(it) },
+                    onOrganize = { vm.setImportOrganize(it) },
+                    onPickDest = { importDestLauncher.launch(StorageUtils.initialUriFor("DCIM")) },
+                    onToggle = { vm.toggleImportCandidate(it) },
+                    modifier = Modifier.weight(1f)
+                )
+
                 Screen.FOLDERS -> FoldersScreen(
                     buckets = state.buckets,
                     contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
@@ -416,6 +493,9 @@ fun MainScreen(vm: GalleryViewModel) {
                     onToggleRoot = { id, on -> vm.setRootEnabled(id, on) },
                     onRescan = { vm.rescan() },
                     onOpenTrash = { vm.setScreen(Screen.TRASH) },
+                    onOpenImport = { vm.openImport() },
+                    onForgetImports = { vm.forgetImportHistory() },
+                    importedCount = state.importedTotal,
                     onRequestAllFiles = {
                         StorageUtils.allFilesAccessIntent(context)?.let { allFilesLauncher.launch(it) }
                     },
@@ -522,6 +602,7 @@ private fun titleFor(state: UiState): String {
         Screen.FOLDERS -> "Cartelle"
         Screen.SETTINGS -> "Impostazioni"
         Screen.TRASH -> "Cestino"
+        Screen.IMPORT_WA -> "Importa da WhatsApp"
     }
 }
 

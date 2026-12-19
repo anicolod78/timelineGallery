@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import it.photogallery.data.scan.MediaScanner
+import it.photogallery.data.whatsapp.WhatsAppImporter
 import it.photogallery.model.Bucket
 import it.photogallery.model.GroupMode
 import it.photogallery.model.MediaFilter
@@ -30,6 +31,7 @@ class GalleryRepository(private val context: Context) {
     val prefs = Prefs.get(context)
     val fileOps = FileOps(context, db)
     private val scanner = MediaScanner(context, db, prefs)
+    val importer = WhatsAppImporter(context, db, fileOps)
 
     // ------------------------------------------------------------- sorgenti
 
@@ -85,6 +87,14 @@ class GalleryRepository(private val context: Context) {
     suspend fun load(filter: MediaFilter): List<MediaItem> = withContext(Dispatchers.IO) {
         val all = db.loadAll(filter)
         if (prefs.showHidden) all else all.filterNot { it.hidden }
+    }
+
+    /**
+     * Tutto l'indice, comprese le cartelle nascoste al sistema. L'importazione da
+     * WhatsApp ne ha bisogno: quelle cartelle sono nascoste quasi sempre.
+     */
+    suspend fun allIncludingHidden(): List<MediaItem> = withContext(Dispatchers.IO) {
+        db.loadAll(MediaFilter())
     }
 
     suspend fun buckets(): List<Bucket> = withContext(Dispatchers.IO) {
@@ -208,5 +218,43 @@ class GalleryRepository(private val context: Context) {
         private val monthFormat: SimpleDateFormat get() = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
         private val dayFormat: SimpleDateFormat get() = SimpleDateFormat("EEEE d MMMM yyyy", Locale.getDefault())
         private val shortFormat: SimpleDateFormat get() = SimpleDateFormat("MMM yy", Locale.getDefault())
+    }
+
+    // ------------------------------------------- importazione da WhatsApp
+
+    /** Cartella proposta: DCIM/WhatsApp sulla memoria principale, dove la vedono tutte le gallerie. */
+    fun suggestedImportDestination(): Destination? {
+        if (!StorageUtils.hasAllFilesAccess()) return null
+        val dir = File(StorageUtils.primaryStorage(), "DCIM/WhatsApp")
+        return Destination.Dir(dir.absolutePath, "DCIM/WhatsApp")
+    }
+
+    /** La destinazione salvata, oppure quella proposta se non ne e' mai stata scelta una. */
+    fun importDestination(): Destination? =
+        prefs.importDest?.let { parseDestination(it) } ?: suggestedImportDestination()
+
+    fun saveImportDestination(dest: Destination) {
+        prefs.importDest = serializeDestination(dest)
+    }
+
+    private fun serializeDestination(d: Destination): String = when (d) {
+        is Destination.Dir -> "dir:${d.path}|${d.label}"
+        is Destination.Saf -> "saf:${d.treeUri}|${d.docId}|${d.label}"
+    }
+
+    private fun parseDestination(s: String): Destination? = try {
+        when {
+            s.startsWith("dir:") -> {
+                val parts = s.removePrefix("dir:").split('|')
+                Destination.Dir(parts[0], parts.getOrElse(1) { File(parts[0]).name })
+            }
+            s.startsWith("saf:") -> {
+                val parts = s.removePrefix("saf:").split('|')
+                Destination.Saf(parts[0], parts[1], parts.getOrElse(2) { "Cartella scelta" })
+            }
+            else -> null
+        }
+    } catch (t: Throwable) {
+        null
     }
 }

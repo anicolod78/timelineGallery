@@ -57,6 +57,27 @@ Nella scheda Cartelle, pressione lunga su una cartella: "Rendi visibile alle alt
 gallerie" elimina il `.nomedia` e notifica MediaStore. Da li' in poi anche la galleria
 Samsung mostra quei file. L'operazione inversa e' disponibile allo stesso modo.
 
+**Importa da WhatsApp**
+Copia nella galleria principale le foto ricevute, lasciando fuori meme e cartoline
+di buongiorno. Si apre dal menu della timeline o da Impostazioni.
+
+Il filtro non usa modelli ne' rete: misura la miniatura e somma indizi.
+Contano le zone di colore piatto, quanti colori diversi ci sono, il bianco o nero
+pieno dietro alle scritte, la cornice a tinta unita, le proporzioni (le fotocamere
+non fanno quadrati), la risoluzione, la saturazione da cartolina, i programmi di
+grafica nei metadati e una fascia di scritte sovrapposta all'immagine. L'orario conta
+solo se l'immagine e' gia' sospetta: da solo non scarta niente. Tre livelli di severita'.
+
+Le immagini piatte con le scritte si riconoscono bene. Le cartoline che sono vere
+fotografie con sopra una frase restano il caso difficile: per questo la schermata
+mostra sempre anche gli scarti, con il motivo, e un tocco cambia la decisione, che
+viene ricordata.
+
+Niente doppioni, su tre livelli: i file gia' copiati restano ricordati anche se poi
+li sposti; quelli gia' presenti in galleria con stesso nome e peso non si ricopiano;
+la stessa immagine ricevuta piu' volte si riconosce anche se ricompressa o
+ridimensionata, confrontando la miniatura invece dei byte.
+
 **Cestino**
 L'eliminazione sposta i file in `.trash-timelinegallery`, una cartella nascosta creata
 dentro alla stessa radice da cui proviene il file: e' una rinomina, non una copia, quindi
@@ -84,6 +105,12 @@ app/src/main/java/it/photogallery/
 │   ├── GalleryDb.kt           indice SQLite scritto a mano (niente Room/KSP) + tabella cestino
 │   ├── DateResolver.kt        nome file / EXIF / metadati / data di modifica
 │   ├── FileOps.kt             sposta, copia, cestino, ripristina, rinomina, riordina, .nomedia
+│   ├── whatsapp/
+│   │   ├── ImportClassifier.kt  regole su meme e cartoline (logica pura, con i test)
+│   │   ├── ImageSignals.kt      riconosce la fascia di scritte (logica pura)
+│   │   ├── ImageProbe.kt        misura colori, bordo, impronte di una immagine
+│   │   ├── PerceptualHash.kt    confronto fra miniature per i quasi-doppioni
+│   │   └── WhatsAppImporter.kt  candidati, deduplica, copia
 │   ├── GalleryRepository.kt   sorgenti, timeline, destinazioni
 │   ├── Prefs.kt               impostazioni
 │   └── scan/MediaScanner.kt   scansione ricorsiva SAF e filesystem
