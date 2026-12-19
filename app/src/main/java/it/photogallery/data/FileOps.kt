@@ -6,6 +6,7 @@ import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
+import androidx.exifinterface.media.ExifInterface
 import it.photogallery.model.MediaItem
 import it.photogallery.model.MediaType
 import it.photogallery.model.RootKind
@@ -428,6 +429,7 @@ class FileOps(private val context: Context, private val db: GalleryDb) {
 
         // 3) copia byte a byte, poi eventuale cancellazione
         val copied = copyBytes(item, dest) ?: return null
+        if (!deleteSource) stampDate(item, copied, dest)
         if (deleteSource) {
             try {
                 if (item.docId != null && item.treeUri != null) {
@@ -485,6 +487,55 @@ class FileOps(private val context: Context, private val db: GalleryDb) {
             hidden = item.hidden
         )
     }
+
+    /**
+     * Mette nella copia la data che l'app mostra.
+     *
+     * Una copia e' un file nuovo, quindi nasce con la data di oggi, e le altre
+     * gallerie ordinano per quella: le foto importate finirebbero tutte in cima
+     * come scattate oggi. Qui la copia si porta dietro la data ricostruita,
+     * nell'EXIF, dove le gallerie la cercano per prima, e nella data del file.
+     *
+     * Vale solo per le copie, mai per gli spostamenti: un file che l'utente
+     * sposta resta com'e'. E se l'immagine una data EXIF ce l'ha gia', quella
+     * vale piu' della nostra e non si tocca.
+     */
+    private fun stampDate(item: MediaItem, copied: ScannedFile, dest: Destination) {
+        try {
+            when (dest) {
+                is Destination.Dir -> {
+                    val f = File(copied.path ?: return)
+                    if (canCarryExif(item.mime)) writeExifDate(ExifInterface(f), item.dateTaken)
+                    // dopo il salvataggio dell'EXIF, che riscrive il file;
+                    // serve anche ai video e ai png, che l'EXIF non ce l'hanno
+                    f.setLastModified(item.dateTaken)
+                }
+                is Destination.Saf -> {
+                    // con il selettore di sistema la data del file non si puo'
+                    // impostare: l'EXIF e' l'unico posto dove scriverla
+                    if (!canCarryExif(item.mime)) return
+                    resolver.openFileDescriptor(Uri.parse(copied.uri), "rw")?.use { pfd ->
+                        writeExifDate(ExifInterface(pfd.fileDescriptor), item.dateTaken)
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            // una copia senza data e' comunque una copia buona: non si ferma l'importazione
+        }
+    }
+
+    private fun writeExifDate(exif: ExifInterface, quando: Long) {
+        if (exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL) != null) return
+        val testo = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.ROOT).format(Date(quando))
+        exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, testo)
+        exif.setAttribute(ExifInterface.TAG_DATETIME_DIGITIZED, testo)
+        exif.setAttribute(ExifInterface.TAG_DATETIME, testo)
+        exif.saveAttributes()
+    }
+
+    /** L'EXIF si scrive solo in un JPEG: altrove si rischierebbe di rovinare il file. */
+    private fun canCarryExif(mime: String?): Boolean =
+        mime == "image/jpeg" || mime == "image/jpg"
 
     private fun rowForFile(item: MediaItem, target: File): ScannedFile = ScannedFile(
         rootId = item.rootId,

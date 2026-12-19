@@ -78,6 +78,18 @@ li sposti; quelli gia' presenti in galleria con stesso nome e peso non si ricopi
 la stessa immagine ricevuta piu' volte si riconosce anche se ricompressa o
 ridimensionata, confrontando la miniatura invece dei byte.
 
+La copia si porta dietro la data. WhatsApp toglie i dati EXIF, quindi un file
+appena copiato nascerebbe "di oggi" e le altre gallerie lo metterebbero in cima:
+per questo nella copia viene scritta la data che l'app ha ricostruito, come
+`DateTimeOriginal`, e dove Android lo consente anche come data del file.
+L'originale non si tocca mai, e se l'immagine una data EXIF ce l'ha gia' resta
+la sua. Con una destinazione a percorso diretto (come `DCIM/WhatsApp`, che l'app
+propone quando ha l'accesso completo ai file) la data finisce sia nel file sia
+nell'indice di sistema, e tutte le gallerie ordinano giusto; con una cartella
+scelta col selettore di sistema la data del file non si puo' impostare, quindi
+resta solo quella nell'EXIF e l'indice di sistema puo' mostrare il giorno della
+copia finche' non rilegge il file.
+
 **Cestino**
 L'eliminazione sposta i file in `.trash-timelinegallery`, una cartella nascosta creata
 dentro alla stessa radice da cui proviene il file: e' una rinomina, non una copia, quindi
