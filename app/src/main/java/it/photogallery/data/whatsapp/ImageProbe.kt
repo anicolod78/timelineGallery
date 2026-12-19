@@ -243,12 +243,27 @@ class ImageProbe(private val context: Context) {
     private fun openStream(item: MediaItem, bytes: ByteArray?): InputStream? =
         if (bytes != null) ByteArrayInputStream(bytes) else rawStream(item)
 
-    private fun rawStream(item: MediaItem): InputStream? = try {
-        val path = item.path
-        if (path != null && File(path).isFile) FileInputStream(path)
-        else context.contentResolver.openInputStream(item.uri)
-    } catch (t: Throwable) {
-        null
+    /**
+     * Apre il file per la lettura.
+     *
+     * L'uri viene prima del percorso, e non e' un dettaglio: per le cartelle aggiunte
+     * col selettore di sistema l'indice conserva anche un percorso leggibile, comodo da
+     * mostrare, che pero' non si puo' aprire (EACCES) perche' il permesso e' legato
+     * all'uri e non al percorso. Il percorso resta come ripiego per le cartelle aggiunte
+     * direttamente.
+     */
+    private fun rawStream(item: MediaItem): InputStream? {
+        try {
+            context.contentResolver.openInputStream(item.uri)?.let { return it }
+        } catch (t: Throwable) {
+            // si prova comunque con il percorso
+        }
+        val path = item.path ?: return null
+        return try {
+            if (File(path).isFile) FileInputStream(path) else null
+        } catch (t: Throwable) {
+            null
+        }
     }
 
     private fun sha1(item: MediaItem, bytes: ByteArray?): String = try {
