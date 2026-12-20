@@ -1,8 +1,18 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// Credenziali della chiave di firma, lette da keystore.properties nella
+// radice del progetto. Il file non è versionato: contiene la password.
+val firma = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+val haFirma = firma.getProperty("storeFile") != null
 
 android {
     namespace = "it.photogallery"
@@ -17,8 +27,29 @@ android {
         vectorDrawables.useSupportLibrary = true
     }
 
+    signingConfigs {
+        if (haFirma) {
+            create("release") {
+                storeFile = file(firma.getProperty("storeFile"))
+                storePassword = firma.getProperty("storePassword")
+                keyAlias = firma.getProperty("keyAlias")
+                keyPassword = firma.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            // Senza chiave la release uscirebbe non firmata e non
+            // installabile: meglio fermare la build.
+            if (!haFirma) {
+                throw GradleException(
+                    "Manca keystore.properties nella radice del progetto: " +
+                    "senza chiave di firma la release non è installabile."
+                )
+            }
+            signingConfig = signingConfigs.getByName("release")
+
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

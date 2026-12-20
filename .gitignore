@@ -9,3 +9,8 @@ captures/
 .cxx
 *.apk
 *.keystore
+
+# Chiave di firma: non deve mai finire nel repository
+keystore.properties
+*.jks
+*.keystore
